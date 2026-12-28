@@ -28,8 +28,8 @@ modificar.
 - **Pasajeros reales**: esperan junto a la parada, suben al autobús y bajan en la
   siguiente. Usa la librería oficial `npc_director` de VISE con 8 modelos de civiles
   de GTA VI (si falta la librería, el mod sigue funcionando sin pasajeros).
-- **3 líneas fijas** (Ocean Beach · Vice Beach Norte · Aeropuerto VCIA) **+ todas las
-  rutas tuyas que quieras** (Alt+A), con nombres propios (Alt+C).
+- **4 líneas fijas** (Ocean Beach · Vice Beach Norte · Aeropuerto VCIA · RUTA CS)
+  **+ rutas personalizadas ilimitadas** (Alt+A), con nombres propios (Alt+C).
 - **HUD permanente mientras creas la ruta**: a la derecha, siempre visible, con la
   **lista de tus paradas** y su distancia a ti — las existentes y las nuevas que
   añades con Alt+G aparecen ahí (la última, marcada con `>`). Se oculta solo al
@@ -125,10 +125,10 @@ dentro de un radio de 14 m (todo configurable).
 El catálogo está en `docs/` y se publica con GitHub Pages (fuente: GitHub Actions;
 activa `Settings > Pages > Build and deployment > GitHub Actions` si aún no está
 habilitado).
-Cada ficha enlaza al trazado y las paradas originales de GTA6Transit; esos mapas se
-mantienen en el sitio fuente. Son referencias, no rutas jugables: las coordenadas
-GTFS publicadas allí son esquemáticas y no equivalen a coordenadas XYZ del juego.
-Las rutas que crea cada jugador siguen guardándose localmente en VISE.
+Las fichas de GTA6Transit enlazan a sus mapas originales, que se mantienen en el sitio
+fuente; sus coordenadas GTFS son esquemáticas y no equivalen a XYZ del juego. La Ruta
+CS incluida en BusLines es jugable y su mapa usa las coordenadas XYZ capturadas en el
+juego. Las demás rutas personalizadas siguen guardándose localmente en VISE.
 
 ---
 
@@ -142,7 +142,7 @@ la ruta elegida y la distancia de cada una a tu posición. Así se monta una rut
    (marcada con `>`), con su nombre por defecto "Parada N".
 3. **Alt+↑/Alt+↓** elige parada · **Alt+E** le pone nombre (Playa, Hotel, Mercado…) ·
    **Alt+X** la borra si te equivocaste.
-4. **Alt+C** renombra la ruta · **Alt+N** cambia entre tus rutas y las 3 oficiales.
+4. **Alt+C** renombra la ruta · **Alt+N** cambia entre tus rutas y las 4 líneas fijas.
 5. **Alt+B** y a conducirla.
 
 ### Corregir una parada mal ubicada (p. ej. dentro de un edificio)
@@ -162,7 +162,7 @@ que alguna parada puede caer **dentro de un edificio**. La solución en el juego
 
 ### Líneas fijas vs. tus rutas
 
-| | Líneas fijas (1-3) | Tus rutas |
+| | Líneas fijas (1-4) | Tus rutas |
 |---|---|---|
 | Añadir paradas (Alt+G) | ✗ (Alt+G salta solo a tu primera ruta) | ✓ |
 | Borrar / renombrar paradas | ✗ | ✓ (Alt+X / Alt+E) |
@@ -261,7 +261,7 @@ Todo está en **`scripts/lib/bus_routes.luau`** — guardas y VISE recarga solo.
 | `board_wait_extra` | segundos extra esperando a que suban todos |
 | `show_debug_marks` | dibuja las paradas de la línea elegida como esferas con nombre |
 | `gps_slot` | hueco del GPS (usa 2; el 0 es tu waypoint y el 1 las misiones) |
-| `snap_to_road` | mueve cada parada a la carretera más cercana al acercarte |
+| `snap_to_road` | ajuste global; una línea puede usar `snap_to_road = false` para conservar sus coordenadas |
 | `road_search_radii` | anillos probados (m), de menor a mayor |
 | `road_search_dirs` | direcciones probadas en cada anillo |
 | `capture_radius` | metros máximos de Alt+G para dar con una parada real |

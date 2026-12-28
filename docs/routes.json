@@ -86,7 +86,25 @@
   {
     "id": "Capri",
     "name": "Capri Trolley Bus",
-    "category": "Lanzadera",
-    "url": "https://gta6transit.com/routes/cap/"
+    "category": "Lanzadera · GTA6Transit",
+    "url": "https://gta6transit.com/routes/cap/",
+    "mapLabel": "Ficha y mapa de referencia en GTA6Transit ↗"
+  },
+  {
+    "id": "Ruta 5",
+    "name": "RUTA CS (CAPRI SHUTTLE)",
+    "category": "Ruta fija de BusLines · coordenadas capturadas en Tequila",
+    "url": "https://gta6transit.com/routes/cap/",
+    "mapLabel": "Abrir mapa de referencia Capri ↗",
+    "loop": true,
+    "stops": [
+      { "name": "South Cunningham Dr - A", "x": -6886.21337890625, "y": 64.41439056396484, "z": 9.533164978027344 },
+      { "name": "Vela Rota Dr - A", "x": -7089.95166015625, "y": 208.95977783203125, "z": 6.403740406036377 },
+      { "name": "Vela Rota Dr - B", "x": -7099.47314453125, "y": 575.1207885742188, "z": 6.277338981628418 },
+      { "name": "Fortuna St", "x": -6850.56201171875, "y": 408.003662109375, "z": 9.408849716186523 },
+      { "name": "Sweetbay Rd - A", "x": -6421.58935546875, "y": 458.8321533203125, "z": 8.007866859436035 },
+      { "name": "Sweetbay Rd - B", "x": -6463.23291015625, "y": 165.35598754882812, "z": 9.398042678833008 },
+      { "name": "South Cunningham Dr - B", "x": -6723.3544921875, "y": -128.61036682128906, "z": 7.171555995941162 }
+    ]
   }
 ]
