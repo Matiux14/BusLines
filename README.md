@@ -22,6 +22,9 @@ modificar.
   subida de pasajeros, cobro y siguiente parada.
 - **Pago**: $75 por parada completada + $15 por pasajero que consigue subir
   (todo configurable). El acumulado persiste entre sesiones.
+- **Reputación y ranking**: estrellas (1-5) que suben con puntualidad y propinas y
+  bajan si dejas pasajeros, con **5 rangos** (Novato → Leyenda) que desbloquean
+  bonus de pago. Persisten entre sesiones.
 - **Pasajeros reales**: esperan junto a la parada, suben al autobús y bajan en la
   siguiente. Usa la librería oficial `npc_director` de VISE con 8 modelos de civiles
   de GTA VI (si falta la librería, el mod sigue funcionando sin pasajeros).
@@ -111,7 +114,8 @@ scripts\lib\bus_routes.luau →  <runner>\scripts\lib\bus_routes.luau
 3. **Alt+B** → empieza el turno. El GPS marca la siguiente parada.
 4. Detente en la parada ~4 segundos → suben pasajeros, cobras y pasa a la siguiente
    (los que subieron bajan en la parada siguiente).
-5. **Alt+B** → termina el turno. Verás el resumen: paradas, pasajeros y lo ganado.
+5. **Alt+B** → termina el turno. Verás el resumen: paradas, pasajeros, lo ganado
+   y tu rango con las estrellas.
 
 Ajustes de parada: no hace falta frenar del todo — basta con ir a menos de ~7 km/h
 dentro de un radio de 14 m (todo configurable).
@@ -171,6 +175,61 @@ error.
 
 ---
 
+## Reputación y ranking
+
+Cada turno lleva un marcador de **estrellas** (de 1 a `rating_max`; empiezas en
+`rating_start` = 3) y un **rango**. Las estrellas se guardan en `vise.storage`
+(clave `rating`) y sobreviven a cerrar el juego; el turno actual lleva su propia
+hoja de vida (`session_stats`: paradas, pax entregados/perdidos, propinas, quejas).
+
+**Suben:**
+
+| Evento | Estrellas | Config |
+|---|---|---|
+| Parada completada | +0.1 | `rating_gain_punctual` |
+| Cada pasajero que consigue subir | +0.05 | `rating_gain_tips` |
+
+**Bajan:**
+
+| Evento | Estrellas | Config |
+|---|---|---|
+| Te vas de una parada con gente aún subiendo (queja) | −0.1 | `rating_loss_complaint` |
+| Cada pasajero que se queda en la acera | −0.05 | `rating_decay` |
+| Terminas el turno con pasajeros perdidos | −0.2 | `rating_loss_missed_stop` |
+
+**Rangos** — la tabla `unlocks` se recalcula sola con tus estrellas:
+
+| Estrellas | Rango | Bonos de pago |
+|---|---|---|
+| ≥ 1 | Novato | — |
+| ≥ 2 | Conductor | — |
+| ≥ 3 | Profesional | +$5 por parada |
+| ≥ 4 | Experto | +$10 por parada · +$3 por pasajero |
+| ≥ 5 | Leyenda | +$20 por parada · +$5 por pasajero · `event_chance` 0.25¹ |
+
+> Como empiezas con 3 estrellas, abres como **Profesional** (+$5 por parada).
+> El bono aplicado es siempre el del rango más alto cumplido y se suma a
+> `pay_per_stop` / `rider_pay`.
+>
+> ¹ **Evento de rango**: al completar una parada, con probabilidad `event_chance`
+> (0.25 en Leyenda) recibes una **propina extra** en efectivo igual al pago de la
+> parada (`🎉 ¡Evento! ...`). Añade `event_chance` a cualquier rango de `unlocks`
+> para que ese rango tenga evento.
+
+**Dónde se ve:**
+
+- Durante el turno, en la línea de objetivo: `Parada 3/6 · Hotel · 120 m · ★★★☆☆ Profesional`.
+- En el HUD de creación: `ruta 1/4 · 6 paradas · elegida #2 · ★★★☆☆ Profesional`.
+- Al cambiar de rango: aviso en pantalla `⭐ Nuevo rango: Experto · ★★★★☆`.
+- Evento de rango (Leyenda, 25 % por parada): `🎉 ¡Evento! Hotel · propina extra +$80 (turno $640)`.
+- Al terminar el turno: el resumen lleva `· ⭐ Rango · ★★★☆☆`.
+- Cada cambio queda en `vise.log`: `reputación +0.10 → 3.10 · ★★★☆☆ · Profesional · parada_ok`.
+
+Con `reputation_system = false` el sistema se apaga por completo (pagos base, sin
+bonus ni penalizaciones).
+
+---
+
 ## Configuración
 
 Todo está en **`scripts/lib/bus_routes.luau`** — guardas y VISE recarga solo.
@@ -198,6 +257,14 @@ Todo está en **`scripts/lib/bus_routes.luau`** — guardas y VISE recarga solo.
 | `capture_radius` | metros máximos de Alt+G para dar con una parada real |
 | `captured_line_name` | nombre por defecto de tu primera ruta |
 | `selected_line` | línea inicial (si no hay rutas tuyas; normalmente se abre tu primera ruta) |
+| `reputation_system` | `false` = apaga el sistema de reputación (pagos base, sin bonus) |
+| `rating_max` / `rating_start` | estrellas máximas / estrellas con las que empiezas |
+| `rating_gain_punctual` | estrellas por parada completada |
+| `rating_gain_tips` | estrellas por cada pasajero que sube |
+| `rating_loss_complaint` | estrellas por irte de una parada con gente subiendo |
+| `rating_loss_missed_stop` | estrellas por terminar el turno con pasajeros perdidos |
+| `rating_decay` | estrellas perdidas por cada pasajero que se queda en la acera |
+| `unlocks` | rangos por estrellas: `name` y bonos (`bonus_pay`, `rider_pay`, `event_chance`) |
 
 ### Líneas y paradas (mismo archivo)
 
@@ -241,6 +308,7 @@ Las rutas viven en `<runner>\scripts\.data\bus_lines.json` (lo crea y actualiza 
 | `line_renames` | nombres dados con Alt+C (por id de línea) |
 | `stop_overrides` | posiciones corregidas con Alt+P en líneas fijas |
 | `total_pay` | dinero ganado acumulado |
+| `rating` | estrellas de reputación (1-5) y rango actual |
 
 El formato antiguo (una sola ruta en la clave `captured`) **se migra solo** al cargar.
 

@@ -215,6 +215,25 @@ local total_pay = 0 -- $ ganados de todos los turnos (persistente)
 local turn_pay = 0  -- $ ganados en este turno
 local pending_restore = false
 
+-- ------------------------------------------------------- reputación --------
+-- Estrellas que suben con puntualidad y propinas y bajan si dejas pasajeros.
+-- Persisten en vise.storage ("rating"); session_stats es la hoja de vida del
+-- turno actual (se reinicia al empezar turno).
+local stored_rating = vise.storage.get("rating")
+local reputation = if type(stored_rating) == "number" then stored_rating
+    else (if type(Routes.rating_start) == "number" then Routes.rating_start else 3.0)
+local current_rank = "Novato"
+local current_unlock: any = nil -- tabla `unlocks` del rango actual (event_chance…)
+local complained_this_stop = false -- ya se descontó la queja al salir de esta parada
+local session_stats = {
+    stops_completed = 0,
+    passengers_delivered = 0,
+    passengers_missed = 0,
+    tips_received = 0,
+    complaints = 0,
+    total_earned = 0,
+}
+
 -- Modo creación (HUD): se copia en cada tick porque vise.ui.on_hud corre en el
 -- hilo de render y ahí no se pueden llamar a natives (solo se dibuja).
 local sel_i = 1 -- parada seleccionada de la línea actual
@@ -282,6 +301,121 @@ local function clear_words()
     end
     words_id = nil
 end
+
+local function rep_enabled(): boolean
+    return Routes.reputation_system ~= false
+end
+
+local function rep_max(): number
+    local m = Routes.rating_max
+    return if type(m) == "number" and m > 0 then m else 5.0
+end
+
+-- Rango alcanzado con las estrellas actuales: el unlock más alto cumplido de
+-- la tabla `unlocks` de bus_routes.luau (Novato · Conductor · Profesional ·
+-- Experto · Leyenda).
+local function refresh_rank(): string
+    local best = "Novato"
+    local best_unlock: any = nil
+    local best_req = -math.huge
+    local unlocks = Routes.unlocks
+    if type(unlocks) == "table" then
+        for req, data in pairs(unlocks) do
+            if type(req) == "number" and type(data) == "table"
+                and reputation >= req and req > best_req then
+                best_req = req
+                best_unlock = data
+                if type(data.name) == "string" then
+                    best = data.name
+                end
+            end
+        end
+    end
+    current_rank = best
+    current_unlock = best_unlock
+    return best
+end
+
+-- Bonos de pago del rango: bonus_pay y rider_pay del mejor unlock cumplido.
+local function rank_bonuses(): (number, number)
+    local pay_b, rider_b = 0, 0
+    local unlocks = Routes.unlocks
+    if type(unlocks) == "table" then
+        for req, data in pairs(unlocks) do
+            if type(req) == "number" and type(data) == "table" and reputation >= req then
+                if type(data.bonus_pay) == "number" and data.bonus_pay > pay_b then
+                    pay_b = data.bonus_pay
+                end
+                if type(data.rider_pay) == "number" and data.rider_pay > rider_b then
+                    rider_b = data.rider_pay
+                end
+            end
+        end
+    end
+    return pay_b, rider_b
+end
+
+-- "★★★☆☆" para los mensajes y el HUD.
+local function rep_stars(): string
+    local full = math.floor(reputation + 0.5)
+    local out: { string } = {}
+    for i = 1, math.floor(rep_max()) do
+        out[i] = if i <= full then "★" else "☆"
+    end
+    return table.concat(out)
+end
+
+-- Función para actualizar reputación: recorta al rango, guarda, recalcula el
+-- rango y devuelve el pago final con los bonos del rango aplicados. Feedback
+-- (`say`) solo al cambiar de rango; cada cambio queda en vise.log.
+local function updateReputation(change: number, reason: string): (number, number)
+    if not rep_enabled() then
+        return Routes.pay_per_stop or 75, Routes.rider_pay or 15
+    end
+    local bonus, bonus_rider = rank_bonuses()
+    local final_pay = (Routes.pay_per_stop or 75) + bonus
+    local final_rider = (Routes.rider_pay or 15) + bonus_rider
+    if change == 0 then
+        return final_pay, final_rider
+    end
+    local rank_before = current_rank
+    reputation = math.clamp(reputation + change, 0.0, rep_max())
+    vise.storage.set("rating", reputation)
+    local rank = refresh_rank()
+    bonus, bonus_rider = rank_bonuses()
+    final_pay = (Routes.pay_per_stop or 75) + bonus
+    final_rider = (Routes.rider_pay or 15) + bonus_rider
+    log(string.format("reputación %+.2f → %.2f · %s · %s · %s",
+        change, reputation, rep_stars(), rank, reason))
+    if rank ~= rank_before then
+        say(string.format("⭐ Nuevo rango: %s · %s", rank, rep_stars()))
+    end
+    return final_pay, final_rider
+end
+
+-- Llamada al finalizar parada: estadísticas + reputación + pago con bono.
+local function onStopComplete(): (number, number)
+    session_stats.stops_completed += 1
+    return updateReputation(Routes.rating_gain_punctual or 0.1, "parada_ok")
+end
+
+-- Sales de una parada con gente aún subiendo: una queja por parada y
+-- decaimiento por cada pasajero que se queda en la acera.
+local function complain_if_leaving()
+    if not rep_enabled() or complained_this_stop or boarding <= 0 then
+        return
+    end
+    complained_this_stop = true
+    session_stats.passengers_missed += boarding
+    session_stats.complaints += 1
+    updateReputation(-(Routes.rating_loss_complaint or 0.1), "queja")
+    local decay = Routes.rating_decay or 0.0
+    if decay > 0 then
+        updateReputation(-decay * boarding, "pasajeros_dejados")
+    end
+end
+
+refresh_rank() -- rango inicial con las estrellas cargadas
 
 local function drop_blip()
     if blip == nil then
@@ -850,7 +984,8 @@ local function tick_boarding(dt: number)
     if next(riders) == nil then
         return
     end
-    local pay = Routes.rider_pay or 15
+    local _, bonus_rider = rank_bonuses()
+    local pay = (Routes.rider_pay or 15) + bonus_rider
     for ped, state in pairs(riders) do
         if state == "subiendo" then
             -- Si el ped desapareció (streaming), lo quitamos de la cuenta.
@@ -865,8 +1000,13 @@ local function tick_boarding(dt: number)
                     boarding = math.max(0, boarding - 1)
                     turn_pay += pay
                     total_pay += pay
+                    session_stats.passengers_delivered += 1
+                    session_stats.tips_received += 1
+                    session_stats.total_earned += pay
                     vise.storage.set("total_pay", total_pay)
-                    log(string.format("pasajero a bordo · +$%d (turno $%d)", pay, turn_pay))
+                    updateReputation(Routes.rating_gain_tips or 0.05, "propina")
+                    log(string.format("pasajero a bordo · +$%d (turno $%d · %s)",
+                        pay, turn_pay, rep_stars()))
                 end
             end
         end
@@ -900,9 +1040,18 @@ local function finish(reason: string)
     stop_route()
     drop_blip()
     clear_words()
+    -- Reputación: cerrar el turno con pasajeros perdidos cuesta estrellas.
+    if session_stats.passengers_missed > 0 then
+        updateReputation(-(Routes.rating_loss_missed_stop or 0.2), "turno_con_perdidos")
+        session_stats.passengers_missed = 0
+    end
     phase = "off"
     if reason ~= nil and reason ~= "" then
-        say(reason)
+        local text = reason
+        if rep_enabled() then
+            text = string.format("%s · ⭐ %s · %s", text, current_rank, rep_stars())
+        end
+        say(text)
     end
 end
 
@@ -911,7 +1060,8 @@ local function mark_and_route()
     local s = stop()
     mark(s)
     route_to(s)
-    say(string.format("%s · parada %d/%d: %s", line().name, stop_i, #line().stops, s.name))
+    say(string.format("%s · %s %s · parada %d/%d: %s",
+        line().name, rep_stars(), current_rank, stop_i, #line().stops, s.name))
 end
 
 local function start_shift()
@@ -936,6 +1086,15 @@ local function start_shift()
     dwell_s = 0.0
     words_in = 0.0
     turn_pay = 0
+    complained_this_stop = false
+    session_stats = {
+        stops_completed = 0,
+        passengers_delivered = 0,
+        passengers_missed = 0,
+        tips_received = 0,
+        complaints = 0,
+        total_earned = 0,
+    }
     phase = "drive"
     snap_tried = {}
     -- Pasajeros: crea el director de peds (una vez) y limpia restos del turno anterior.
@@ -958,20 +1117,42 @@ end
 local function arrive()
     local l = line()
     local s = stop()
-    local pay = Routes.pay_per_stop or 75
+    complain_if_leaving() -- si aún quedaba gente subiendo al salir
+    local pay = onStopComplete() -- parada hecha: stats + reputación + bono de rango
     local ok, balance = pcall(vise.native.call, "VISE::_ADD_CASH", "u32,i64->i64", WALLET, pay)
     if ok and type(balance) == "number" and balance >= 0 then
         turn_pay += pay
         total_pay += pay
+        session_stats.total_earned += pay
         vise.storage.set("total_pay", total_pay)
         say(string.format("%s · +$%d (turno $%d, total $%d)", s.name, pay, turn_pay, total_pay))
     else
         say(s.name .. " · parada hecha (no se pudo acreditar)")
     end
-    log(string.format("parada %d/%d hecha: %s", stop_i, #l.stops, s.name))
+    log(string.format("parada %d/%d hecha: %s · $%d con bono de rango", stop_i, #l.stops, s.name, pay))
+
+    -- Evento de rango (unlock.event_chance, p. ej. Leyenda 0.25): propina extra
+    -- aleatoria al completar la parada. Va en efectivo, igual que el pago normal.
+    local ev = if type(current_unlock) == "table" and type(current_unlock.event_chance) == "number"
+        then current_unlock.event_chance else 0.0
+    if rep_enabled() and ev > 0 and math.random() < ev then
+        local extra = pay
+        local oko, bal = pcall(vise.native.call, "VISE::_ADD_CASH", "u32,i64->i64", WALLET, extra)
+        if oko and type(bal) == "number" and bal >= 0 then
+            turn_pay += extra
+            total_pay += extra
+            session_stats.total_earned += extra
+            session_stats.tips_received += 1
+            vise.storage.set("total_pay", total_pay)
+            say(string.format("🎉 ¡Evento! %s · propina extra +$%d (turno $%d)",
+                s.name, extra, turn_pay))
+            log(string.format("evento de rango (chance %.2f): +$%d en '%s'", ev, extra, s.name))
+        end
+    end
 
     if stop_i >= #l.stops then
-        finish(string.format("Fin de línea · %s · $%d en el turno", l.name, turn_pay))
+        finish(string.format("Fin de línea · %s · $%d · %d paradas · %d pax",
+            l.name, turn_pay, session_stats.stops_completed, session_stats.passengers_delivered))
         log(string.format("turno terminado: $%d", turn_pay))
         return
     end
@@ -1053,7 +1234,9 @@ vise.on_tick(function(dt: number)
                 start_shift()
             end
         else
-            finish(string.format("Turno terminado · $%d (total $%d)", turn_pay, total_pay))
+            finish(string.format("Turno terminado · $%d (total $%d) · %d paradas · %d pax",
+                turn_pay, total_pay, session_stats.stops_completed,
+                session_stats.passengers_delivered))
             log(string.format("turno terminado: $%d", turn_pay))
         end
         return
@@ -1158,11 +1341,13 @@ vise.on_tick(function(dt: number)
     words_in -= dt
     if words_in <= 0 then
         words_in = WORDS_EVERY
+        local rep = if rep_enabled() then " · " .. rep_stars() .. " " .. current_rank else ""
         if phase == "drive" then
-            say(string.format("Parada %d/%d · %s · %d m", stop_i, #line().stops, s.name, math.floor(dist)))
+            say(string.format("Parada %d/%d · %s · %d m%s",
+                stop_i, #line().stops, s.name, math.floor(dist), rep))
         else
-            say(string.format("Parada %d/%d · %s · parado %.0fs", stop_i, #line().stops, s.name,
-                math.max(0, (Routes.dwell_seconds or 4.0) - dwell_s)))
+            say(string.format("Parada %d/%d · %s · parado %.0fs%s", stop_i, #line().stops, s.name,
+                math.max(0, (Routes.dwell_seconds or 4.0) - dwell_s), rep))
         end
     end
 
@@ -1170,6 +1355,7 @@ vise.on_tick(function(dt: number)
         if dist <= (Routes.stop_radius or 14.0) and spd <= (Routes.max_speed or 2.0) then
             phase = "dwell"
             dwell_s = 0.0
+            complained_this_stop = false
             say(string.format("Parada %d/%d · %s · esperando pasajeros", stop_i, #line().stops, s.name))
             begin_boarding()
         end
@@ -1178,6 +1364,7 @@ vise.on_tick(function(dt: number)
 
     -- phase == "dwell": despierta si el autobús se aleja o arranca.
     if dist > (Routes.stop_radius or 14.0) * 1.5 or spd > (Routes.max_speed or 2.0) * 2 then
+        complain_if_leaving() -- te vas sin esperar a los que iban subiendo
         phase = "drive"
         dwell_s = 0.0
         return
@@ -1215,9 +1402,10 @@ vise.ui.on_hud(function()
     vise.ui.draw_rect(x, y, w, h, 0.05, 0.08, 0.13, 0.85, 8.0)
     vise.ui.draw_rect(x, y, 4, h, 0.30, 0.78, 0.98, 0.95, 2.0)
     vise.ui.draw_text(x + 14, y + 8, "CREAR RUTA · " .. hud_line, 0.38, 0.86, 1.0, 1.0)
+    local rep = if rep_enabled() then string.format(" · %s %s", rep_stars(), current_rank) else ""
     vise.ui.draw_text(x + 14, y + 26,
-        string.format("ruta %d/%d · %d paradas · elegida #%d",
-            hud_route_i, hud_route_n, #hud_rows, hud_sel),
+        string.format("ruta %d/%d · %d paradas · elegida #%d%s",
+            hud_route_i, hud_route_n, #hud_rows, hud_sel, rep),
         0.85, 0.90, 0.96, 1.0)
     if empty then
         vise.ui.draw_text(x + 14, y + 46, "(sin paradas todavía · Alt+G las añade)",

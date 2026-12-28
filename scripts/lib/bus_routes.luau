@@ -22,6 +22,25 @@ return {
     gps_slot = 2,               -- 0 = waypoint del jugador, 1 = misiones. No los uses.
     selected_line = 1,          -- línea elegida al empezar (Alt+N la cambia)
 
+    -- ---------- Reputación ----------
+    reputation_system = true,
+    rating_max = 5,               -- estrellas máximas
+    rating_start = 3.0,           -- empiezas con 3 estrellas
+    rating_decay = 0.05,          -- baja si dejas pasajeros
+    rating_gain_punctual = 0.1,   -- sube si llegas a tiempo
+    rating_gain_tips = 0.05,      -- sube por propinas
+    rating_loss_missed_stop = 0.2,
+    rating_loss_complaint = 0.1,
+
+    -- Desbloqueables por reputación
+    unlocks = {
+        [1.0] = { name = "Novato", bonus = 0 },
+        [2.0] = { name = "Conductor", bonus = 0 },
+        [3.0] = { name = "Profesional", bonus_pay = 5 },
+        [4.0] = { name = "Experto", bonus_pay = 10, rider_pay = 3 },
+        [5.0] = { name = "Leyenda", bonus_pay = 20, rider_pay = 5, event_chance = 0.25 },
+    },
+
     -- Ajuste a carretera: si una parada no cae sobre una calle (p. ej. dentro de
     -- un hotel, un patio o un edificio), se mueve sola a la calle más cercana
     -- antes de marcarla. Así nunca te manda el autobús por un portal estrecho.
