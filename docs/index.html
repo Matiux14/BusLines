@@ -57,9 +57,10 @@
   </header>
 
   <aside class="notice">
-    Estas fichas son referencias, no rutas jugables de BusLines. GTA6Transit indica
-    que sus coordenadas GTFS son posiciones esquemáticas y no coordenadas del juego.
-    Los mapas se abren en el sitio original; no se copian aquí.
+    Las rutas de GTA6Transit son referencias, no rutas jugables de BusLines: sus
+    coordenadas GTFS son posiciones esquemáticas, no coordenadas del juego. La Ruta 5
+    muestra el orden de paradas aportado por su creador; el mapa enlazado es solo una
+    referencia de Capri, no un mapa calculado con sus coordenadas XYZ.
   </aside>
 
   <main>
@@ -100,11 +101,23 @@
           const category = document.createElement("p");
           category.textContent = route.category;
 
+          if (Array.isArray(route.stops) && route.stops.length > 0) {
+            const stopList = document.createElement("ol");
+            for (const stop of route.stops) {
+              const item = document.createElement("li");
+              item.textContent = stop;
+              stopList.append(item);
+            }
+            article.append(stopList);
+          }
+
           const link = document.createElement("a");
           link.href = url.href;
           link.target = "_blank";
           link.rel = "noopener noreferrer";
-          link.textContent = "Ver trazado y paradas ↗";
+          link.textContent = route.stops
+            ? "Mapa de referencia en GTA6Transit ↗"
+            : "Ver trazado y paradas ↗";
 
           article.append(heading, category, link);
           container.append(article);

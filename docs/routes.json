@@ -84,9 +84,18 @@
     "url": "https://gta6transit.com/routes/ham/"
   },
   {
-    "id": "Capri",
-    "name": "Capri Trolley Bus",
-    "category": "Lanzadera",
-    "url": "https://gta6transit.com/routes/cap/"
+    "id": "5",
+    "name": "CS (Capri Shuttle)",
+    "category": "Ruta personalizada de BusLines",
+    "url": "https://gta6transit.com/routes/cap/",
+    "stops": [
+      "South Cunningham Dr - A",
+      "Vela Rota Dr - A",
+      "Vela Rota Dr - B",
+      "Fortuna St",
+      "Sweetbay Rd - A",
+      "Sweetbay Rd - B",
+      "South Cunningham Dr - B"
+    ]
   }
 ]
