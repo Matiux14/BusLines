@@ -38,6 +38,9 @@ local cast: any = nil                        -- Director de npc_director (al emp
 local riders: { [string]: string } = {}      -- ped -> "subiendo" | "a-bordo"
 local boarding = 0                           -- cuántos están subiendo ahora mismo
 local used_seats: { [number]: boolean } = {} -- asientos ya asignados en esta parada
+local rider_seats: { [string]: number } = {} -- asiento asignado a cada pasajero
+local rider_retry: { [string]: number } = {} -- veces que ha intentado volver a subir
+local boarding_stop = -1 -- parada en la que se abrió la cola (evita reabrirla)
 local board_timer = 0.0                      -- sondeo de subida (cada 0.5 s)
 
 local WALLET = 0x96F2DE61           -- PATHSET_PLAYER_CURRENCY (cartera)
@@ -895,6 +898,8 @@ local function disembark_all()
     if cast == nil then
         riders = {}
         boarding = 0
+        rider_seats = {}
+        rider_retry = {}
         return
     end
     if next(riders) ~= nil then
@@ -909,6 +914,8 @@ local function disembark_all()
     end
     riders = {}
     boarding = 0
+    rider_seats = {}
+    rider_retry = {}
 end
 
 -- En cada parada: bajan los del tramo anterior y esperan unos nuevos para subir.
@@ -916,6 +923,13 @@ local function begin_boarding()
     if Routes.passengers == false or cast == nil then
         return
     end
+    -- Re-llegada a la MISMA parada (maniobra, te fuiste y volviste…): no saques
+    -- a los que ya están subidos ni repitas la cola. Si no queda nadie, se repite.
+    if boarding_stop == stop_i and next(riders) ~= nil then
+        log(string.format("parada '%s': re-llegada · se mantiene la gente a bordo", stop().name))
+        return
+    end
+    boarding_stop = stop_i
     disembark_all()
 
     local s = stop()
@@ -964,6 +978,8 @@ local function begin_boarding()
                 return
             end
             riders[ped] = "subiendo"
+            rider_seats[ped] = seat
+            rider_retry[ped] = 0
             log(string.format("pasajero aparecido en '%s' (asiento %d)", s.name, seat))
             pcall(vise.native.call, "TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->",
                 ped, bus, 10000, seat, 1.0, 0)
@@ -984,6 +1000,7 @@ local function tick_boarding(dt: number)
     if next(riders) == nil then
         return
     end
+    local bus_now = my_vehicle()
     local _, bonus_rider = rank_bonuses()
     local pay = (Routes.rider_pay or 15) + bonus_rider
     for ped, state in pairs(riders) do
@@ -992,21 +1009,64 @@ local function tick_boarding(dt: number)
             local ok_e, exists = pcall(vise.native.call, "ENTITY::DOES_ENTITY_EXIST", "h->b", ped)
             if ok_e and not exists then
                 riders[ped] = nil
+                rider_seats[ped] = nil
+                rider_retry[ped] = nil
                 boarding = math.max(0, boarding - 1)
             else
                 local ok, in_veh = pcall(vise.native.call, "PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
                 if ok and vise.native.handle_valid(in_veh) then
-                    riders[ped] = "a-bordo"
-                    boarding = math.max(0, boarding - 1)
-                    turn_pay += pay
-                    total_pay += pay
-                    session_stats.passengers_delivered += 1
-                    session_stats.tips_received += 1
-                    session_stats.total_earned += pay
-                    vise.storage.set("total_pay", total_pay)
-                    updateReputation(Routes.rating_gain_tips or 0.05, "propina")
-                    log(string.format("pasajero a bordo · +$%d (turno $%d · %s)",
-                        pay, turn_pay, rep_stars()))
+                    if bus_now ~= nil and in_veh ~= bus_now then
+                        -- Se ha subido a OTRO vehículo: no es pasajero nuestro.
+                        riders[ped] = nil
+                        rider_seats[ped] = nil
+                        rider_retry[ped] = nil
+                        boarding = math.max(0, boarding - 1)
+                        log(string.format("pasajero subido a otro vehículo · se descuenta (%s)", tostring(in_veh)))
+                    else
+                        riders[ped] = "a-bordo"
+                        boarding = math.max(0, boarding - 1)
+                        turn_pay += pay
+                        total_pay += pay
+                        session_stats.passengers_delivered += 1
+                        session_stats.tips_received += 1
+                        session_stats.total_earned += pay
+                        vise.storage.set("total_pay", total_pay)
+                        updateReputation(Routes.rating_gain_tips or 0.05, "propina")
+                        log(string.format("pasajero a bordo · +$%d (turno $%d · %s)",
+                            pay, turn_pay, rep_stars()))
+                    end
+                end
+            end
+        elseif state == "a-bordo" then
+            -- Vigila a los que ya están dentro: si se bajan solos, vuelven a subir
+            -- (máx. 3 intentos; si no, se libera para no dejar fantasmas).
+            local ok2, in2 = pcall(vise.native.call, "PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+            if ok2 and vise.native.handle_valid(in2) then
+                if bus_now == nil or in2 == bus_now then
+                    rider_retry[ped] = 0 -- a bordo de nuestro autobús: todo bien
+                else
+                    -- Se fue a otro vehículo: fuera de la cuenta.
+                    riders[ped] = nil
+                    rider_seats[ped] = nil
+                    rider_retry[ped] = nil
+                    pcall(cast.release, cast, ped)
+                    log(string.format("pasajero se fue a otro vehículo · liberado (%s)", tostring(in2)))
+                end
+            elseif ok2 and bus_now ~= nil then
+                -- Está en pie (se bajó solo): lo mandamos a subir otra vez.
+                local tries = (rider_retry[ped] or 0) + 1
+                rider_retry[ped] = tries
+                if tries <= 3 then
+                    log(string.format("pasajero bajó solo · vuelve a subir %d/3 (asiento %d)",
+                        tries, rider_seats[ped] or -1))
+                    pcall(vise.native.call, "TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->",
+                        ped, bus_now, 10000, rider_seats[ped] or 0, 1.0, 0)
+                else
+                    riders[ped] = nil
+                    rider_seats[ped] = nil
+                    rider_retry[ped] = nil
+                    pcall(cast.release, cast, ped)
+                    log("pasajero que no vuelve a subir · liberado")
                 end
             end
         end
@@ -1087,6 +1147,7 @@ local function start_shift()
     words_in = 0.0
     turn_pay = 0
     complained_this_stop = false
+    boarding_stop = -1
     session_stats = {
         stops_completed = 0,
         passengers_delivered = 0,
@@ -1108,6 +1169,8 @@ local function start_shift()
         riders = {}
         boarding = 0
         used_seats = {}
+        rider_seats = {}
+        rider_retry = {}
     end
     mark_and_route()
     log(string.format("turno empezado: %s (%d paradas)", l.name, #l.stops))
