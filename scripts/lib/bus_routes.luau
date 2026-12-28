@@ -120,6 +120,41 @@ return {
                 { name = "Vice City Airport Central", x = -2208.1, y = 149.9, z = 15.1 },
             },
         },
+        {
+            id = "capri-shuttle",
+            name = "RUTA CS (CAPRI SHUTTLE)",
+            snap_to_road = false,
+            stops = {
+                {
+                    name = "South Cunningham Dr - A",
+                    x = -6886.21337890625, y = 64.41439056396484, z = 9.533164978027344,
+                },
+                {
+                    name = "Vela Rota Dr - A",
+                    x = -7089.95166015625, y = 208.95977783203125, z = 6.403740406036377,
+                },
+                {
+                    name = "Vela Rota Dr - B",
+                    x = -7099.47314453125, y = 575.1207885742188, z = 6.277338981628418,
+                },
+                {
+                    name = "Fortuna St",
+                    x = -6850.56201171875, y = 408.003662109375, z = 9.408849716186523,
+                },
+                {
+                    name = "Sweetbay Rd - A",
+                    x = -6421.58935546875, y = 458.8321533203125, z = 8.007866859436035,
+                },
+                {
+                    name = "Sweetbay Rd - B",
+                    x = -6463.23291015625, y = 165.35598754882812, z = 9.398042678833008,
+                },
+                {
+                    name = "South Cunningham Dr - B",
+                    x = -6723.3544921875, y = -128.61036682128906, z = 7.171555995941162,
+                },
+            },
+        },
         -- Añade más líneas copiando un bloque { id, name, stops = { ... } }.
     },
 }

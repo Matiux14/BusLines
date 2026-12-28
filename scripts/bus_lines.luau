@@ -78,7 +78,7 @@ for _, m in ipairs(BUS_STOP_MODELS) do
 end
 
 type Stop = { name: string, x: number, y: number, z: number }
-type Line = { id: string, name: string, stops: { Stop } }
+type Line = { id: string, name: string, stops: { Stop }, snap_to_road: boolean? }
 
 -- Tus rutas (creadas con Alt+A y rellenas con Alt+G). Persisten en
 -- .data/bus_lines.json (clave "custom_routes"); el formato antiguo con una
@@ -126,7 +126,30 @@ for _, r in ipairs(custom_routes) do
     custom_ids[r.id] = true
 end
 
--- ¿Es una ruta propia (editable)? Las tres líneas del fichero son fijas.
+-- No mostrar dos veces una línea fija que también quedó guardada como ruta propia.
+local function is_builtin_duplicate(route: Line): boolean
+    for _, fixed in ipairs(Routes.lines) do
+        if route.name == fixed.name and #route.stops == #fixed.stops then
+            local matches = true
+            for i, stop in ipairs(route.stops) do
+                local fixed_stop = fixed.stops[i]
+                if stop.name ~= fixed_stop.name
+                    or math.abs(stop.x - fixed_stop.x) > 0.01
+                    or math.abs(stop.y - fixed_stop.y) > 0.01
+                    or math.abs(stop.z - fixed_stop.z) > 0.01 then
+                    matches = false
+                    break
+                end
+            end
+            if matches then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- ¿Es una ruta propia (editable)? Las cuatro líneas del fichero son fijas.
 local function is_custom(l: Line): boolean
     return custom_ids[l.id] == true
 end
@@ -141,7 +164,9 @@ for _, l in ipairs(Routes.lines) do
     all_lines[#all_lines + 1] = l
 end
 for _, r in ipairs(custom_routes) do
-    all_lines[#all_lines + 1] = r
+    if not is_builtin_duplicate(r) then
+        all_lines[#all_lines + 1] = r
+    end
 end
 
 -- Posiciones corregidas con Alt+P en líneas FIJAS (las tuyas se guardan solas
@@ -1384,7 +1409,7 @@ vise.on_tick(function(dt: number)
 
     -- Ajuste a carretera: se comprueba al acercarse (los caminos lejanos no están
     -- cargados en el juego). Si la parada se mueve, se re-manda el GPS ahí.
-    if Routes.snap_to_road ~= false and phase == "drive" then
+    if Routes.snap_to_road ~= false and line().snap_to_road ~= false and phase == "drive" then
         local tries = snap_tried[s] or 0
         if tries < #SNAP_AT and dist < SNAP_AT[tries + 1] then
             snap_tried[s] = tries + 1

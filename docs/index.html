@@ -43,6 +43,36 @@
     .route h2 { font-size: 1.05rem; margin: 0 0 .45rem; }
     .route p { color: #8b949e; font-size: .9rem; margin: 0 0 .8rem; }
     .route a { font-weight: 600; }
+    .route-map {
+      display: block;
+      width: 100%;
+      height: auto;
+      margin: .9rem 0;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      background: #0d1117;
+    }
+    .route-map polyline {
+      fill: none;
+      stroke: #58a6ff;
+      stroke-width: 5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .route-map circle { fill: #1f6feb; stroke: #e6edf3; stroke-width: 2; }
+    .route-map circle.start { fill: #238636; }
+    .route-map circle.end { fill: #da3633; }
+    .route-map text {
+      fill: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      text-anchor: middle;
+      dominant-baseline: central;
+    }
+    .stops { padding-left: 1.5rem; color: #b1bac4; font-size: .9rem; }
+    .stops li { margin: .25rem 0; }
+    figure { margin: .8rem 0; }
+    figcaption { color: #8b949e; font-size: .8rem; margin-top: .35rem; }
     footer { border-top: 1px solid #30363d; padding-top: 1rem; color: #8b949e; }
   </style>
 </head>
@@ -58,9 +88,9 @@
 
   <aside class="notice">
     Las rutas de GTA6Transit son referencias, no rutas jugables de BusLines: sus
-    coordenadas GTFS son posiciones esquemáticas, no coordenadas del juego. La Ruta 5
-    muestra el orden de paradas aportado por su creador; el mapa enlazado es solo una
-    referencia de Capri, no un mapa calculado con sus coordenadas XYZ.
+    coordenadas GTFS son posiciones esquemáticas, no coordenadas del juego. El mapa
+    geométrico de la Ruta 5 sí usa las coordenadas XYZ capturadas en Tequila; no tiene
+    un fondo de calles.
   </aside>
 
   <main>
@@ -69,14 +99,80 @@
 
   <footer>
     <p>
-      Fuente de nombres y trazados:
-      <a href="https://gta6transit.com/">GTA6Transit</a>.
-      Para sugerir un enlace, abre un pull request que actualice
+      Las fichas de referencia enlazan a
+      <a href="https://gta6transit.com/">GTA6Transit</a>; la Ruta 5 usa coordenadas
+      capturadas en el juego. Para sugerir un enlace, abre un pull request que actualice
       <code>docs/routes.json</code>.
     </p>
   </footer>
 
   <script>
+    function makeRouteMap(stops, loop) {
+      if (!Array.isArray(stops) || stops.length < 2 ||
+          !stops.every(stop =>
+            stop && Number.isFinite(stop.x) && Number.isFinite(stop.y)
+          )) {
+        return null;
+      }
+
+      const width = 640;
+      const height = 360;
+      const padding = 36;
+      const minX = Math.min(...stops.map(stop => stop.x));
+      const maxX = Math.max(...stops.map(stop => stop.x));
+      const minY = Math.min(...stops.map(stop => stop.y));
+      const maxY = Math.max(...stops.map(stop => stop.y));
+      const scale = Math.min(
+        (width - padding * 2) / Math.max(maxX - minX, 1),
+        (height - padding * 2) / Math.max(maxY - minY, 1)
+      );
+      const mapWidth = (maxX - minX) * scale;
+      const mapHeight = (maxY - minY) * scale;
+      const offsetX = (width - mapWidth) / 2;
+      const offsetY = (height - mapHeight) / 2;
+      const points = stops.map(stop => ({
+        x: offsetX + (stop.x - minX) * scale,
+        y: height - offsetY - (stop.y - minY) * scale
+      }));
+      const svgNamespace = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(svgNamespace, "svg");
+      svg.setAttribute("class", "route-map");
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      svg.setAttribute("role", "img");
+      svg.setAttribute("aria-label", "Trazado de paradas en coordenadas X/Y del juego");
+
+      const line = document.createElementNS(svgNamespace, "polyline");
+      const linePoints = loop ? [...points, points[0]] : points;
+      line.setAttribute(
+        "points",
+        linePoints.map(point => `${point.x},${point.y}`).join(" ")
+      );
+      svg.append(line);
+
+      points.forEach((point, index) => {
+        const marker = document.createElementNS(svgNamespace, "circle");
+        marker.setAttribute("cx", point.x);
+        marker.setAttribute("cy", point.y);
+        marker.setAttribute("r", "12");
+        if (index === 0) marker.setAttribute("class", "start");
+        if (index === points.length - 1) marker.setAttribute("class", "end");
+        svg.append(marker);
+
+        const number = document.createElementNS(svgNamespace, "text");
+        number.setAttribute("x", point.x);
+        number.setAttribute("y", point.y);
+        number.textContent = String(index + 1);
+        svg.append(number);
+      });
+
+      const figure = document.createElement("figure");
+      figure.append(svg);
+      const caption = document.createElement("figcaption");
+      caption.textContent = `${loop ? "Bucle" : "Recorrido"} en vista X/Y capturada en el juego; los números indican el orden de parada. Sin mapa de calles.`;
+      figure.append(caption);
+      return figure;
+    }
+
     async function loadRoutes() {
       const container = document.getElementById("routes");
       try {
@@ -102,12 +198,16 @@
           category.textContent = route.category;
 
           if (Array.isArray(route.stops) && route.stops.length > 0) {
+            const map = makeRouteMap(route.stops, route.loop === true);
+            if (map) article.append(map);
+
             const stopList = document.createElement("ol");
             for (const stop of route.stops) {
               const item = document.createElement("li");
-              item.textContent = stop;
+              item.textContent = typeof stop === "string" ? stop : stop.name;
               stopList.append(item);
             }
+            stopList.className = "stops";
             article.append(stopList);
           }
 
@@ -115,9 +215,7 @@
           link.href = url.href;
           link.target = "_blank";
           link.rel = "noopener noreferrer";
-          link.textContent = route.stops
-            ? "Mapa de referencia en GTA6Transit ↗"
-            : "Ver trazado y paradas ↗";
+          link.textContent = route.mapLabel || "Ver trazado y paradas ↗";
 
           article.append(heading, category, link);
           container.append(article);
