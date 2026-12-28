@@ -313,14 +313,6 @@ BusLines/
 
 ---
 
-## Publicar el mod
-
-1. `git init` en esta carpeta, crea el repo en GitHub y haz `push`.
-2. Publica una **Release** con un ZIP que contenga `scripts/bus_lines.luau` y
-   `scripts/lib/bus_routes.luau`.
-3. (Opcional) Añade un fichero `.portwatch` al repo y pide el listado en
-   [portwatch-vi.xyz/mods](https://portwatch-vi.xyz/mods/) → aparecerá en
-   **Mods → Browse Portwatch mods** del Americas Launcher.
 
 ## Licencia y créditos
 
