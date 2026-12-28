@@ -1,0 +1,10 @@
+# Respaldos que crea el instalador
+*.bak
+
+# Datos locales (rutas y dinero de cada jugador — no se suben)
+scripts/.data/
+*.log
+
+# Windows
+Thumbs.db
+Desktop.ini
