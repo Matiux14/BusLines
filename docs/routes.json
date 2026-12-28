@@ -1,0 +1,92 @@
+[
+  {
+    "id": "N02",
+    "name": "VCIA – Washington Beach",
+    "category": "Autobús urbano",
+    "url": "https://gta6transit.com/routes/n02/"
+  },
+  {
+    "id": "1029",
+    "name": "Southside – Washington Beach",
+    "category": "Autobús urbano",
+    "url": "https://gta6transit.com/routes/1029/"
+  },
+  {
+    "id": "1618",
+    "name": "Decor District – Washington Beach",
+    "category": "Autobús urbano",
+    "url": "https://gta6transit.com/routes/1618/"
+  },
+  {
+    "id": "1071",
+    "name": "Rockridge – Gloriana Key",
+    "category": "Autobús urbano",
+    "url": "https://gta6transit.com/routes/1071/"
+  },
+  {
+    "id": "1024",
+    "name": "Salton – Decor District",
+    "category": "Autobús urbano",
+    "url": "https://gta6transit.com/routes/1024/"
+  },
+  {
+    "id": "1050",
+    "name": "Balsero – Washington Beach",
+    "category": "Autobús urbano",
+    "url": "https://gta6transit.com/routes/1050/"
+  },
+  {
+    "id": "420",
+    "name": "Rockridge – Peacock Bay",
+    "category": "Autobús urbano",
+    "url": "https://gta6transit.com/routes/420/"
+  },
+  {
+    "id": "1032",
+    "name": "Balsero – Southside",
+    "category": "Autobús urbano",
+    "url": "https://gta6transit.com/routes/1032/"
+  },
+  {
+    "id": "A55",
+    "name": "Downtown – Balsero",
+    "category": "Autobús urbano",
+    "url": "https://gta6transit.com/routes/a55/"
+  },
+  {
+    "id": "LC",
+    "name": "Crosstown – Little Cuba",
+    "category": "Autobús urbano",
+    "url": "https://gta6transit.com/routes/lc/"
+  },
+  {
+    "id": "69",
+    "name": "Salton – Port Vice City",
+    "category": "Autobús urbano",
+    "url": "https://gta6transit.com/routes/69/"
+  },
+  {
+    "id": "State Loop",
+    "name": "State Loop",
+    "category": "Autobús interurbano",
+    "url": "https://gta6transit.com/routes/state/"
+  },
+  {
+    "id": "Keys Loop",
+    "name": "Keys Loop",
+    "category": "Autobús interurbano",
+    "url": "https://gta6transit.com/routes/keys/"
+  },
+  {
+    "id": "Hamlet",
+    "name": "Hamlet shuttle",
+    "category": "Lanzadera",
+    "url": "https://gta6transit.com/routes/ham/"
+  },
+  {
+    "id": "Capri",
+    "name": "Capri Trolley Bus",
+    "category": "Lanzadera",
+    "url": "https://gta6transit.com/routes/cap/"
+  }
+]
