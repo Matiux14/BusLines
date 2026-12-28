@@ -972,7 +972,7 @@ local function release_rider(ped: string): boolean
             ped, in_veh, 0, NO_ENTITY, 0, 0)
         return false
     end
-    pcall(vise.native.call, "TASK::CLEAR_PED_TASKS", "h,b,b->", ped, false, false)
+    pcall(vise.native.call, "TASK::CLEAR_PED_TASKS", "h,b->", ped, false)
     pcall(cast.release, cast, ped)
     return true
 end
