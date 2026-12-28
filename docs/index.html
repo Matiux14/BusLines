@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Catálogo de referencia de rutas de transporte de GTA VI.">
+  <title>Rutas de referencia · BusLines</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, sans-serif;
+      background: #10151d;
+      color: #e6edf3;
+    }
+
+    body {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 2rem 1rem 4rem;
+    }
+
+    h1 { margin-bottom: .4rem; }
+    a { color: #79c0ff; }
+    .intro, .notice { color: #b1bac4; line-height: 1.55; }
+    .notice {
+      border-left: 3px solid #d29922;
+      margin: 1.5rem 0;
+      padding: .65rem 1rem;
+      background: #1c1a14;
+    }
+    .routes {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: .8rem;
+      margin: 1.5rem 0;
+    }
+    .route {
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      background: #161b22;
+      padding: 1rem;
+    }
+    .route h2 { font-size: 1.05rem; margin: 0 0 .45rem; }
+    .route p { color: #8b949e; font-size: .9rem; margin: 0 0 .8rem; }
+    .route a { font-weight: 600; }
+    footer { border-top: 1px solid #30363d; padding-top: 1rem; color: #8b949e; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Rutas de referencia</h1>
+    <p class="intro">
+      Índice de referencia de rutas de transporte de GTA VI. Cada ficha enlaza al
+      trazado y las paradas publicados por
+      <a href="https://gta6transit.com/routes/">GTA6Transit</a>.
+    </p>
+  </header>
+
+  <aside class="notice">
+    Estas fichas son referencias, no rutas jugables de BusLines. GTA6Transit indica
+    que sus coordenadas GTFS son posiciones esquemáticas y no coordenadas del juego.
+    Los mapas se abren en el sitio original; no se copian aquí.
+  </aside>
+
+  <main>
+    <div id="routes" class="routes" aria-live="polite"></div>
+  </main>
+
+  <footer>
+    <p>
+      Fuente de nombres y trazados:
+      <a href="https://gta6transit.com/">GTA6Transit</a>.
+      Para sugerir un enlace, abre un pull request que actualice
+      <code>docs/routes.json</code>.
+    </p>
+  </footer>
+
+  <script>
+    async function loadRoutes() {
+      const container = document.getElementById("routes");
+      try {
+        const response = await fetch("./routes.json");
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const routes = await response.json();
+
+        for (const route of routes) {
+          const url = new URL(route.url);
+          if (url.protocol !== "https:" || url.hostname !== "gta6transit.com") {
+            throw new Error(`URL de ruta no permitida: ${route.url}`);
+          }
+
+          const article = document.createElement("article");
+          article.className = "route";
+
+          const heading = document.createElement("h2");
+          heading.textContent = route.id === route.name
+            ? route.name
+            : `${route.id} · ${route.name}`;
+
+          const category = document.createElement("p");
+          category.textContent = route.category;
+
+          const link = document.createElement("a");
+          link.href = url.href;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = "Ver trazado y paradas ↗";
+
+          article.append(heading, category, link);
+          container.append(article);
+        }
+      } catch (error) {
+        container.textContent = "No se pudo cargar el catálogo de rutas.";
+        console.error("Error cargando routes.json:", error);
+      }
+    }
+
+    loadRoutes();
+  </script>
+</body>
+</html>

@@ -120,6 +120,16 @@ scripts\lib\bus_routes.luau →  <runner>\scripts\lib\bus_routes.luau
 Ajustes de parada: no hace falta frenar del todo — basta con ir a menos de ~7 km/h
 dentro de un radio de 14 m (todo configurable).
 
+## Catálogo de rutas de referencia
+
+El catálogo está en `docs/` y se publica con GitHub Pages (fuente: GitHub Actions;
+activa `Settings > Pages > Build and deployment > GitHub Actions` si aún no está
+habilitado).
+Cada ficha enlaza al trazado y las paradas originales de GTA6Transit; esos mapas se
+mantienen en el sitio fuente. Son referencias, no rutas jugables: las coordenadas
+GTFS publicadas allí son esquemáticas y no equivalen a coordenadas XYZ del juego.
+Las rutas que crea cada jugador siguen guardándose localmente en VISE.
+
 ---
 
 ## Crear tus rutas
