@@ -35,13 +35,20 @@ local Debug = require("debug_draw")
 -- Si no está (otra versión del runner), el mod sigue igual pero sin pasajeros.
 local ok_director, NpcDirector = pcall(require, "npc_director")
 local cast: any = nil                        -- Director de npc_director (al empezar turno)
+local drain_cast: any = nil                  -- director a limpiar cuando acaben de bajar
 local riders: { [string]: string } = {}      -- ped -> "subiendo" | "a-bordo"
 local boarding = 0                           -- cuántos están subiendo ahora mismo
 local used_seats: { [number]: boolean } = {} -- asientos ya asignados en esta parada
 local rider_seats: { [string]: number } = {} -- asiento asignado a cada pasajero
 local rider_retry: { [string]: number } = {} -- veces que ha intentado volver a subir
+local rider_out: { [string]: number } = {}   -- "bajando": s que faltan para soltarlo
+local rider_force: { [string]: number } = {} -- veces que se le ha mandado bajar
+local LEAVE_WAIT = 12.0                      -- s máx. esperando a que baje del bus
 local boarding_stop = -1 -- parada en la que se abrió la cola (evita reabrirla)
 local board_timer = 0.0                      -- sondeo de subida (cada 0.5 s)
+local board_retry = 3.0                      -- cuenta atrás para re-mandar TASK_ENTER_VEHICLE
+local BOARD_TIMEOUT = 20000                  -- ms que el ped intenta subir (antes 10 s: se pasaba)
+local BOARD_MAX_TRY = 4                      -- reintentos de subida por pasajero
 
 local WALLET = 0x96F2DE61           -- PATHSET_PLAYER_CURRENCY (cartera)
 local COLOR_OBJECTIVE = 0x0490DEB3  -- rosa de misión del GPS
@@ -513,6 +520,9 @@ end
 -- Usa PATH::IS_POINT_ON_ROAD (firma verificada v3->b) con búsqueda en anillos,
 -- igual que el ejemplo oficial scripts/examples/ped_companions.luau.
 local function snap_stop(s: Stop): boolean
+    if Routes.snap_to_road == false then
+        return false -- ajuste desactivado: la parada se queda donde la pusiste
+    end
     local ok0, on = pcall(vise.native.call, "PATH::IS_POINT_ON_ROAD", "v3->b", s.x, s.y, s.z)
     if ok0 and on then
         return false -- ya está en la calle
@@ -746,7 +756,11 @@ local function move_selected_stop()
     end
     local old_x, old_y, old_z = s.x, s.y, s.z
     s.x, s.y, s.z = px, py, pz
-    snap_stop(s) -- si hay calle cerca la usa; si no, se queda en tu posición
+    -- Solo la corrige a la calle si el ajuste está activo; si no, se queda tal
+    -- cual la has puesto.
+    if Routes.snap_to_road ~= false and line().snap_to_road ~= false then
+        snap_stop(s)
+    end
     if is_custom(l) then
         save_custom_routes()
     else
@@ -901,43 +915,109 @@ local function delete_route()
 end
 
 -- ---------------------------------------------------------- pasajeros ------
--- Asiento libre del autobús (0 en adelante; -1 es el conductor, que eres tú).
+-- Diagnóstico de asientos: una sola vez por sesión, para ver qué asiento
+-- ocupa el jugador y si el native miente sobre los asientos.
+local seat_probe_done = false
+
+-- ¿Está vacío un asiento? Se mira QUIÉN hay en él, no el "is free": en este
+-- build IS_VEHICLE_SEAT_FREE ha devuelto true para el asiento ocupado por el
+-- jugador, y el pasajero intentaba subir donde va el conductor → GTA te echaba
+-- a ti del autobús.
+local function seat_is_free(bus: any, seat: number): boolean
+    local ok, occ = pcall(vise.native.call, "VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", bus, seat)
+    if ok then
+        return not vise.native.handle_valid(occ)
+    end
+    -- Respaldo si la firma no está disponible en este build.
+    local ok2, free = pcall(vise.native.call, "VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", bus, seat)
+    return ok2 and free == true
+end
+
+-- Asiento libre del autobús (0 en adelante; el del conductor queda excluido).
 local function free_seat(bus: any): number?
     local okm, maxp = pcall(vise.native.call, "VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS", "h->i32", bus)
     if not okm or type(maxp) ~= "number" or maxp < 1 then
         return nil
     end
+    if not seat_probe_done then
+        seat_probe_done = true
+        local okp, me = pcall(vise.native.call, "PLAYER::PLAYER_PED_ID", "->h")
+        local okd, drv = pcall(vise.native.call, "VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", bus, -1)
+        local ok0, s0 = pcall(vise.native.call, "VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", bus, 0)
+        local okf, free0 = pcall(vise.native.call, "VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", bus, 0)
+        log(string.format(
+            "asientos: maxp=%d · conductor(-1)=%s · asiento0=%s · libre0=%s · yo=%s",
+            maxp,
+            if okd then tostring(drv) else "err",
+            if ok0 then tostring(s0) else "err",
+            if okf then tostring(free0) else "err",
+            if okp then tostring(me) else "err"))
+    end
     for seat = 0, math.min(maxp, 20) - 1 do
-        if not used_seats[seat] then
-            local okf, free = pcall(vise.native.call, "VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", bus, seat)
-            if okf and free then
-                return seat
-            end
+        if not used_seats[seat] and seat_is_free(bus, seat) then
+            return seat
         end
     end
     return nil
 end
 
--- Los que iban a bordo bajan aquí y se vuelven pedestrians del mundo.
+-- Suelta al pasajero al mundo, pero NUNCA mientras siga dentro de un vehículo:
+-- soltarlo ahí es lo que lo ambientaliza y el ped acaba yéndose a por el
+-- volante (te saca a ti del autobús). Si aún está dentro, se le vuelve a
+-- mandar bajar y se devuelve false para que el llamante espere.
+local function release_rider(ped: string): boolean
+    local ok_i, in_veh = pcall(vise.native.call, "PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+    if ok_i and vise.native.handle_valid(in_veh) then
+        pcall(vise.native.call, "TASK::TASK_LEAVE_VEHICLE", "h,h,i32,h,u64,i32->",
+            ped, in_veh, 0, NO_ENTITY, 0, 0)
+        return false
+    end
+    pcall(vise.native.call, "TASK::CLEAR_PED_TASKS", "h,b,b->", ped, false, false)
+    pcall(cast.release, cast, ped)
+    return true
+end
+
+-- Último recurso para un pasajero que no consigue salir: se le saca del
+-- autobús a la fuerza (tareas cortadas + 3,5 m al lado del vehículo).
+local function force_out(ped: string, veh: any)
+    pcall(vise.native.call, "TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", ped, false, false)
+    local ok, ox, oy, oz = pcall(vise.native.call, "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS",
+        "h,f32,f32,f32->v3", veh, 0.0, 3.5, 0.0)
+    if ok and type(ox) == "number" and type(oy) == "number" and type(oz) == "number" then
+        pcall(vise.native.call, "ENTITY::SET_ENTITY_COORDS",
+            "h,f32,f32,f32,b,b,b->", ped, ox, oy, oz, false, false, false)
+    end
+end
+
+-- Los que iban a bordo bajan aquí. OJO: NO se devuelven al mundo en cuanto
+-- se bajan: si lo haces con el pasajero aún DENTRO del autobús, el juego lo
+-- ambientaliza y el ped va a por el volante → te saca a ti del autobús.
+-- Se marcan "bajando" y tick_boarding los suelta cuando estén fuera.
 local function disembark_all()
     if cast == nil then
         riders = {}
         boarding = 0
         rider_seats = {}
         rider_retry = {}
+        rider_out = {}
+        rider_force = {}
         return
     end
     if next(riders) ~= nil then
         local bus = my_vehicle()
         for ped in pairs(riders) do
             if bus ~= nil then
-                pcall(vise.native.call, "TASK::TASK_LEAVE_VEHICLE", "h,h,i32,h,u64,i32->",
-                    ped, bus, 0, NO_ENTITY, 0, 0)
+                local ok_l, err_l = pcall(vise.native.call, "TASK::TASK_LEAVE_VEHICLE",
+                    "h,h,i32,h,u64,i32->", ped, bus, 0, NO_ENTITY, 0, 0)
+                if not ok_l then
+                    log(string.format("fallo al bajar al pasajero: %s", tostring(err_l)))
+                end
             end
-            pcall(cast.release, cast, ped)
+            riders[ped] = "bajando"
+            rider_out[ped] = LEAVE_WAIT
+            rider_force[ped] = 0
         end
     end
-    riders = {}
     boarding = 0
     rider_seats = {}
     rider_retry = {}
@@ -949,8 +1029,16 @@ local function begin_boarding()
         return
     end
     -- Re-llegada a la MISMA parada (maniobra, te fuiste y volviste…): no saques
-    -- a los que ya están subidos ni repitas la cola. Si no queda nadie, se repite.
-    if boarding_stop == stop_i and next(riders) ~= nil then
+    -- a los que ya están subidos ni repitas la cola. Los que están "bajando" no
+    -- cuentan: no son gente esperando a subir.
+    local hay_cola = false
+    for _, st in pairs(riders) do
+        if st ~= "bajando" then
+            hay_cola = true
+            break
+        end
+    end
+    if boarding_stop == stop_i and hay_cola then
         log(string.format("parada '%s': re-llegada · se mantiene la gente a bordo", stop().name))
         return
     end
@@ -971,6 +1059,11 @@ local function begin_boarding()
     local n = math.random(lo, hi)
 
     used_seats = {}
+    -- Posición del autobús: los que aparecen no deben quedar más lejos de lo
+    -- que aguanta la espera (andar 15 m + subir se sale del tiempo de parada).
+    local okc, bx, by = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", bus, true)
+    local has_pos = okc and type(bx) == "number" and type(by) == "number"
+    local max_board = Routes.rider_board_m or 7.0
     local spawned = 0
     for _ = 1, n do
         local seat = free_seat(bus)
@@ -982,11 +1075,39 @@ local function begin_boarding()
         boarding += 1
         local ang = math.random() * math.pi * 2.0
         local rad = 3.0 + math.random() * (Routes.rider_spot_m or 8.0)
+        local px = s.x + math.cos(ang) * rad
+        local py = s.y + math.sin(ang) * rad
+        if has_pos then
+            -- Más lejos del autobús que rider_board_m: lo acercamos.
+            local ddx, ddy = px - bx, py - by
+            local d0 = math.sqrt(ddx * ddx + ddy * ddy)
+            if d0 > max_board then
+                local k = max_board / d0
+                px, py = bx + ddx * k, by + ddy * k
+            end
+        end
+        -- Al navmesh: si el punto cae dentro de una valla, un muro o un seto,
+        -- el ped sale pegado y NO se mueve ni un metro (le pasaba al asiento 0:
+        -- se quedaba clavado a 7 m con el task mandado y sin poder caminar).
+        local ok_nav, nx, ny = pcall(vise.native.call, "PATH::_FIND_CLOSEST_NAVMESH_POINT",
+            "v3,f32,i32->v3", px, py, s.z, 12.0, 0)
+        if ok_nav and type(nx) == "number" and type(ny) == "number"
+            and (math.abs(nx) > 0.01 or math.abs(ny) > 0.01) then
+            local ndx, ndy = nx - px, ny - py
+            if math.sqrt(ndx * ndx + ndy * ndy) <= 12.0 then
+                px, py = nx, ny
+            end
+        end
+        local d_bus = 0.0
+        if has_pos then
+            local ddx, ddy = px - bx, py - by
+            d_bus = math.sqrt(ddx * ddx + ddy * ddy)
+        end
         local model = models[math.random(#models)]
         cast:spawn_async({
             model = model,
-            x = s.x + math.cos(ang) * rad,
-            y = s.y + math.sin(ang) * rad,
+            x = px,
+            y = py,
             z = s.z,
             heading = math.random() * 360.0,
             snap_ground = true,
@@ -1005,12 +1126,18 @@ local function begin_boarding()
             riders[ped] = "subiendo"
             rider_seats[ped] = seat
             rider_retry[ped] = 0
-            log(string.format("pasajero aparecido en '%s' (asiento %d)", s.name, seat))
-            pcall(vise.native.call, "TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->",
-                ped, bus, 10000, seat, 1.0, 0)
+            log(string.format("pasajero aparecido en '%s' (asiento %d · %.0f m al autobús)",
+                s.name, seat, d_bus))
+            local ok_t, err_t = pcall(vise.native.call, "TASK::TASK_ENTER_VEHICLE",
+                "h,h,i32,i32,f32,i32->", ped, bus, BOARD_TIMEOUT, seat, 1.0, 0)
+            if not ok_t then
+                log(string.format("fallo al mandar TASK_ENTER_VEHICLE en '%s': %s",
+                    s.name, tostring(err_t)))
+            end
         end)
     end
     if spawned > 0 then
+        board_retry = 3.0 -- primer reintento de subida a los 3 s
         log(string.format("parada '%s': %d pasajeros esperan para subir", s.name, spawned))
     end
 end
@@ -1024,6 +1151,11 @@ local function tick_boarding(dt: number)
     board_timer = 0.5
     if next(riders) == nil then
         return
+    end
+    board_retry -= 0.5
+    local do_retry = board_retry <= 0.0
+    if do_retry then
+        board_retry = 3.0
     end
     local bus_now = my_vehicle()
     local _, bonus_rider = rank_bonuses()
@@ -1060,6 +1192,64 @@ local function tick_boarding(dt: number)
                         log(string.format("pasajero a bordo · +$%d (turno $%d · %s)",
                             pay, turn_pay, rep_stars()))
                     end
+                elseif do_retry and bus_now ~= nil and rider_seats[ped] ~= nil
+                    and (rider_retry[ped] or 0) < BOARD_MAX_TRY then
+                    -- Nadie lo ha cogido: si lleva rato parado es que el task
+                    -- caducó o falló (no llegaba al autobús). Se lo volvemos a
+                    -- mandar desde donde esté; si va caminando, lo dejamos en paz.
+                    local ok_s, spd = pcall(vise.native.call, "ENTITY::GET_ENTITY_SPEED", "h->f32", ped)
+                    if ok_s and type(spd) == "number" and spd < 0.4 then
+                        rider_retry[ped] = (rider_retry[ped] or 0) + 1
+                        -- 2 reintentos y ni un paso: está clavado en la
+                        -- geometría (valla, seto, escalón). Lo movemos a 3 m
+                        -- del autobús (al navmesh) y le volvemos a mandar.
+                        if rider_retry[ped] >= 2 then
+                            local ok_p0, px0, py0, pz0 = pcall(vise.native.call,
+                                "ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+                            local ok_b0, bx0, by0, bz0 = pcall(vise.native.call,
+                                "ENTITY::GET_ENTITY_COORDS", "h,b->v3", bus_now, true)
+                            if ok_p0 and ok_b0 and type(px0) == "number" and type(bx0) == "number"
+                                and type(py0) == "number" and type(by0) == "number" then
+                                local dx, dy = px0 - bx0, py0 - by0
+                                local d0 = math.sqrt(dx * dx + dy * dy)
+                                if d0 > 3.0 then
+                                    local k = 3.0 / d0
+                                    local tx, ty = bx0 + dx * k, by0 + dy * k
+                                    local tz = if type(pz0) == "number" then pz0
+                                        elseif type(bz0) == "number" then bz0 else 0.0
+                                    local ok_nav, nx, ny, nz = pcall(vise.native.call,
+                                        "PATH::_FIND_CLOSEST_NAVMESH_POINT",
+                                        "v3,f32,i32->v3", tx, ty, tz, 12.0, 0)
+                                    if ok_nav and type(nx) == "number" and type(ny) == "number" then
+                                        tx, ty = nx, ny
+                                        if type(nz) == "number" then
+                                            tz = nz
+                                        end
+                                    end
+                                    pcall(vise.native.call, "ENTITY::SET_ENTITY_COORDS",
+                                        "h,f32,f32,f32,b,b,b->", ped, tx, ty, tz, false, false, false)
+                                    log(string.format(
+                                        "pasajero clavado · movido a 3 m del autobús (asiento %d)",
+                                        rider_seats[ped] or -1))
+                                end
+                            end
+                        end
+                        pcall(vise.native.call, "TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->",
+                            ped, bus_now, BOARD_TIMEOUT, rider_seats[ped], 1.0, 0)
+                        local dd = -1.0
+                        local ok_p, px, py, pz = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS",
+                            "h,b->v3", ped, true)
+                        local ok_b, bx2, by2, bz2 = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS",
+                            "h,b->v3", bus_now, true)
+                        if ok_p and ok_b and type(px) == "number" and type(bx2) == "number"
+                            and type(py) == "number" and type(by2) == "number"
+                            and type(pz) == "number" and type(bz2) == "number" then
+                            dd = math.sqrt((px - bx2) ^ 2 + (py - by2) ^ 2 + (pz - bz2) ^ 2)
+                        end
+                        log(string.format(
+                            "pasajero parado sin subir · asiento %d · reintento %d/%d (%.0f m al autobús)",
+                            rider_seats[ped] or -1, rider_retry[ped], BOARD_MAX_TRY, dd))
+                    end
                 end
             end
         elseif state == "a-bordo" then
@@ -1070,28 +1260,85 @@ local function tick_boarding(dt: number)
                 if bus_now == nil or in2 == bus_now then
                     rider_retry[ped] = 0 -- a bordo de nuestro autobús: todo bien
                 else
-                    -- Se fue a otro vehículo: fuera de la cuenta.
-                    riders[ped] = nil
+                    -- Se fue a otro vehículo: fuera de la cuenta. OJO: si aún
+                    -- está dentro de uno no se suelta (se manda bajar y se
+                    -- espera) hasta que esté en el suelo.
                     rider_seats[ped] = nil
                     rider_retry[ped] = nil
-                    pcall(cast.release, cast, ped)
-                    log(string.format("pasajero se fue a otro vehículo · liberado (%s)", tostring(in2)))
+                    if release_rider(ped) then
+                        riders[ped] = nil
+                        log(string.format("pasajero se fue a otro vehículo · liberado (%s)", tostring(in2)))
+                    else
+                        riders[ped] = "bajando"
+                        rider_out[ped] = LEAVE_WAIT
+                        rider_force[ped] = 0
+                        log(string.format("pasajero en otro vehículo · se manda bajar (%s)", tostring(in2)))
+                    end
                 end
             elseif ok2 and bus_now ~= nil then
                 -- Está en pie (se bajó solo): lo mandamos a subir otra vez.
+                local seat = rider_seats[ped]
                 local tries = (rider_retry[ped] or 0) + 1
                 rider_retry[ped] = tries
-                if tries <= 3 then
+                if seat ~= nil and tries <= 3 then
                     log(string.format("pasajero bajó solo · vuelve a subir %d/3 (asiento %d)",
-                        tries, rider_seats[ped] or -1))
+                        tries, seat))
                     pcall(vise.native.call, "TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->",
-                        ped, bus_now, 10000, rider_seats[ped] or 0, 1.0, 0)
+                        ped, bus_now, BOARD_TIMEOUT, seat, 1.0, 0)
                 else
-                    riders[ped] = nil
-                    rider_seats[ped] = nil
-                    rider_retry[ped] = nil
-                    pcall(cast.release, cast, ped)
-                    log("pasajero que no vuelve a subir · liberado")
+                    if release_rider(ped) then
+                        riders[ped] = nil
+                        log("pasajero que no vuelve a subir · liberado")
+                    else
+                        riders[ped] = "bajando"
+                        rider_out[ped] = LEAVE_WAIT
+                        rider_force[ped] = 0
+                        log("pasajero que no vuelve a subir · aún en un vehículo, se manda bajar")
+                    end
+                end
+            end
+        elseif state == "bajando" then
+            -- Bajando del autobús: NO se suelta al mundo hasta que esté fuera
+            -- del vehículo. Soltarlo aún dentro es lo que lo ambientaliza y lo
+            -- manda a por el volante (te saca a ti del autobús).
+            local left = (rider_out[ped] or 0.0) - 0.5
+            rider_out[ped] = left
+            local ok_i, in_veh = pcall(vise.native.call, "PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+            local inside = ok_i and vise.native.handle_valid(in_veh)
+            if not inside then
+                release_rider(ped)
+                riders[ped] = nil
+                rider_out[ped] = nil
+                rider_force[ped] = nil
+                rider_seats[ped] = nil
+                rider_retry[ped] = nil
+                log("pasajero bajado · liberado")
+            elseif left <= 0.0 then
+                -- Tarda en salir: se le vuelve a mandar bajar (máx. 3 veces)
+                -- y, si no consigue salir, fuera a la fuerza del autobús.
+                local tries = (rider_force[ped] or 0) + 1
+                rider_force[ped] = tries
+                if tries <= 3 then
+                    rider_out[ped] = LEAVE_WAIT
+                    pcall(vise.native.call, "TASK::TASK_LEAVE_VEHICLE", "h,h,i32,h,u64,i32->",
+                        ped, in_veh, 0, NO_ENTITY, 0, 0)
+                    log(string.format("pasajero tarda en bajar · reintento %d/3", tries))
+                else
+                    force_out(ped, in_veh)
+                    local ok2, in2 = pcall(vise.native.call, "PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+                    if ok2 and vise.native.handle_valid(in2) then
+                        rider_force[ped] = 0
+                        rider_out[ped] = LEAVE_WAIT
+                        log("pasajero sigue dentro del autobús · se sigue esperando")
+                    else
+                        release_rider(ped)
+                        riders[ped] = nil
+                        rider_out[ped] = nil
+                        rider_force[ped] = nil
+                        rider_seats[ped] = nil
+                        rider_retry[ped] = nil
+                        log("pasajero bajado a la fuerza · liberado")
+                    end
                 end
             end
         end
@@ -1117,10 +1364,20 @@ local function check_rider_models()
 end
 
 local function finish(reason: string)
+    if reason ~= nil and reason ~= "" then
+        log("fin de turno · " .. reason) -- por qué se cortó (bajarte, cancelar…)
+    end
     snap_tried = {}
     disembark_all()
     if cast ~= nil then
-        pcall(cast.cleanup, cast, "release")
+        -- Los que aún están bajando NO se sueltan aquí: se esperan a que salgan
+        -- del autobús (lo hace tick_boarding) y solo entonces se limpia el
+        -- director. Soltarlos ahora, dentro, es lo que los ambientaliza.
+        if next(riders) ~= nil then
+            drain_cast = cast
+        else
+            pcall(cast.cleanup, cast, "release")
+        end
     end
     stop_route()
     drop_blip()
@@ -1339,6 +1596,15 @@ vise.on_tick(function(dt: number)
         cast:tick(dt)
         tick_boarding(dt)
     end
+    -- Fin de turno: cuando acaben de bajar, se suelta al director viejo.
+    if drain_cast ~= nil and next(riders) == nil then
+        pcall(drain_cast.cleanup, drain_cast, "release")
+        if cast == drain_cast then
+            cast = nil
+        end
+        drain_cast = nil
+        log("pasajeros fuera del autobús · limpieza completada")
+    end
 
     -- Alt+G: guarda la parada de autobús real que tengas más cerca.
     if key_capture() then
@@ -1543,6 +1809,10 @@ vise.on_unload(function(reason: string)
     if reason == "shutdown" then
         return -- el juego se cierra: los natives ya no existen
     end
+    if drain_cast ~= nil and drain_cast ~= cast then
+        pcall(drain_cast.cleanup, drain_cast, "delete")
+    end
+    drain_cast = nil
     if cast ~= nil then
         pcall(cast.cleanup, cast, "delete") -- borra los peds que quedaron
         cast = nil

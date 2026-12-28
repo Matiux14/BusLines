@@ -36,9 +36,10 @@ modificar.
   empezar el turno.
 - **Captura de paradas reales** con Alt+G (busca el refugio/cartel de autobús más
   cercano; si no hay, guarda tu posición).
-- **Ajuste automático a carretera**: si una parada cae dentro de un edificio, al
-  acercarte se mueve sola a la calle más cercana (hasta 90 m) para que el autobús
-  nunca entre por un portal.
+- **Paradas exactamente donde las pones**: el ajuste automático a carretera viene
+  desactivado (`snap_to_road = false`), así que ni al acercarte en autobús ni con
+  Alt+P se mueve ninguna. Si lo activas (`true`), al acercarte se mueve sola a la
+  calle más cercana (hasta 90 m) para que el autobús nunca entre por un portal.
 - **Persistencia total**: rutas, paradas, nombres, correcciones y dinero se guardan
   en `vise.storage` y sobreviven a cerrar el juego.
 - **Hot reload**: guardas el archivo y VISE lo recarga solo (~250 ms), sin reiniciar.
@@ -153,8 +154,8 @@ que alguna parada puede caer **dentro de un edificio**. La solución en el juego
 1. Ponte (a pie o en el autobús) en el sitio exacto donde deba estar la parada — en
    la calle, junto al bordillo.
 2. **Alt+↑/Alt+↓** hasta tener seleccionada esa parada en el HUD (`elegida #N`).
-3. **Alt+P** → la parada se muda a tu posición (y si hay carretera cerca, se ajusta
-   a ella). Se guarda solo.
+3. **Alt+P** → la parada se muda a tu posición y se queda exactamente ahí (con
+   `snap_to_road = true` la llevaría a la carretera cercana). Se guarda solo.
 
 > En las líneas oficiales la corrección se guarda aparte (`stop_overrides`), sin tocar
 > el fichero de datos. También puedes editar las coordenadas a mano en
@@ -258,10 +259,11 @@ Todo está en **`scripts/lib/bus_routes.luau`** — guardas y VISE recarga solo.
 | `passengers` | `false` = sin pasajeros |
 | `rider_min` / `rider_max` | pasajeros por parada |
 | `rider_spot_m` | radio alrededor de la parada donde aparecen |
+| `rider_board_m` | máx. metros del autobús a los que aparecen (si no, no llegan a subir) |
 | `board_wait_extra` | segundos extra esperando a que suban todos |
 | `show_debug_marks` | dibuja las paradas de la línea elegida como esferas con nombre |
 | `gps_slot` | hueco del GPS (usa 2; el 0 es tu waypoint y el 1 las misiones) |
-| `snap_to_road` | ajuste global; una línea puede usar `snap_to_road = false` para conservar sus coordenadas |
+| `snap_to_road` | ajuste a carretera: por defecto `false` = la parada se queda donde la pones (ni al acercarte ni con Alt+P); cada línea puede forzar su propio valor |
 | `road_search_radii` | anillos probados (m), de menor a mayor |
 | `road_search_dirs` | direcciones probadas en cada anillo |
 | `capture_radius` | metros máximos de Alt+G para dar con una parada real |

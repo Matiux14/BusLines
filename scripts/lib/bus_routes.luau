@@ -41,10 +41,10 @@ return {
         [5.0] = { name = "Leyenda", bonus_pay = 20, rider_pay = 5, event_chance = 0.25 },
     },
 
-    -- Ajuste a carretera: si una parada no cae sobre una calle (p. ej. dentro de
-    -- un hotel, un patio o un edificio), se mueve sola a la calle más cercana
-    -- antes de marcarla. Así nunca te manda el autobús por un portal estrecho.
-    snap_to_road = true,
+    -- Ajuste a carretera: si está en true, las paradas que no caen sobre una
+    -- calle se mueven solas a la carretera más cercana (también al colocarlas
+    -- con Alt+P). Desactivado: la parada se queda EXACTAMENTE donde la pones.
+    snap_to_road = false,
     road_search_radii = { 10.0, 22.0, 38.0, 60.0, 90.0 }, -- metros, de menor a mayor
     road_search_dirs = 8,       -- direcciones probadas en cada anillo
 
@@ -74,8 +74,10 @@ return {
     rider_min = 1,              -- pasajeros mínimos por parada
     rider_max = 4,              -- pasajeros máximos por parada
     rider_spot_m = 8.0,         -- radio alrededor de la parada donde aparecen
+    rider_board_m = 7.0,        -- máx. metros del autobús a los que aparecen
+                                -- (si no, andar hasta el autobús se pasa del tiempo)
     rider_pay = 15,             -- $ por pasajero que consigue subir
-    board_wait_extra = 8.0,     -- segundos extra esperando a que suban todos
+    board_wait_extra = 12.0,    -- segundos extra esperando a que suban todos
 
     -- Modelos de autobús aceptados (nombres de modelo de GTA VI 1.0.2.1).
     -- "bus2" = Whiffler Bus · "coach" = Whiffler Dashound ·
